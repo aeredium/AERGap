@@ -90,8 +90,9 @@ function build(data) {
 
   return {
     replyTo: email,
-    // Whatever reaches the subject line loses every control character there,
-    // and the line is cut to 150 characters.
+    // Whatever reaches the subject line loses every control character and
+    // every Unicode format character there, and the line is cut to 150
+    // characters.
     subject: gate.subjectLine('New AERPOLICE contact: ' + (company || name)),
     html: html({ name: name, email: email, company: company, type: type, message: message })
   };

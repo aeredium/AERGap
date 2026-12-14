@@ -182,6 +182,49 @@ test('contact: R2 the subject is cut to 150 characters', async function () {
   assert.ok(subject.indexOf('New AERPOLICE contact: ccc') === 0);
 });
 
+// ---- security reading, finding 3: Unicode format characters ----
+//
+// The bidirectional overrides and isolates and the zero-width characters do
+// not show, and can make a subject or an address read in a mail client as
+// something it is not. The subject line and the address lose them.
+
+const FORMAT_CHARACTER = /\p{Cf}/u;
+
+test('contact: finding 3 a subject built from a company carrying format characters carries none', async function () {
+  const r = await run(valid({ company: 'Exam\u202eple\u200b \u2066Ltd\u2069\u200f' }));
+  assert.strictEqual(r.status, 200, r.text);
+  const subject = r.sends[0].payload.subject;
+  assert.ok(!FORMAT_CHARACTER.test(subject), 'the subject carries a format character: ' + JSON.stringify(subject));
+  assert.strictEqual(subject, 'New AERPOLICE contact: Example Ltd');
+});
+
+test('contact: finding 3 with no company the subject is built from the name, and loses its format characters too', async function () {
+  const r = await run(valid({ company: '', name: 'Ada\u202d Love\u200dlace\u202c' }));
+  assert.strictEqual(r.status, 200, r.text);
+  assert.strictEqual(r.sends[0].payload.subject, 'New AERPOLICE contact: Ada Lovelace');
+});
+
+test('contact: finding 3 each format character the reading names is taken out of the subject', async function () {
+  const named = [0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069];
+  for (const code of named) {
+    const r = await run(valid({ company: 'Exam' + String.fromCharCode(code) + 'ple Ltd' }));
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.sends[0].payload.subject, 'New AERPOLICE contact: Example Ltd', 'U+' + code.toString(16).toUpperCase() + ' is still in the subject');
+  }
+});
+
+test('contact: finding 3 an address carrying format characters is the reply-to, and is in the message, without them', async function () {
+  const r = await run(valid({ email: 'vis\u202eitor\u200b@exa\u2066mple\u2069.com' }));
+  assert.strictEqual(r.status, 200, r.text);
+  assert.strictEqual(r.sends.length, 1);
+  assert.strictEqual(r.sends[0].payload.reply_to, h.VISITOR);
+  assert.ok(r.sends[0].payload.html.indexOf(h.VISITOR) !== -1, 'the address is not in the message as it reads');
+  assert.ok(!FORMAT_CHARACTER.test(r.sends[0].payload.html), 'the message carries a format character');
+  assert.deepStrictEqual(recipients(r.sends[0]), [h.TEAM]);
+});
+
+refused('finding 3 an email that is format characters and nothing else', valid({ email: '\u200b\u202e' }), /email/);
+
 test('contact: R2 the bounds count characters, not bytes: 100 characters outside the basic plane are a valid name', async function () {
   const r = await run(valid({ name: '\ud83d\ude00'.repeat(100) }));
   assert.strictEqual(r.status, 200);

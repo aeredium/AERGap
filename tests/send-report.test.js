@@ -283,6 +283,71 @@ test('send-report: R1.3 an email of exactly 254 characters is accepted', async f
   assert.deepStrictEqual(recipients(r.sends[0]), [h.TEAM]);
 });
 
+// ---- security reading, finding 3: Unicode format characters in the address ----
+//
+// The bidirectional overrides and isolates and the zero-width characters do
+// not show, and can make an address read in a mail client as another. The
+// address loses them before it is checked, so none reaches the reply-to, the
+// subject or the notice.
+
+const FORMAT_CHARACTER = /\p{Cf}/u;
+
+// The ones the reading names: U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069.
+const NAMED_FORMAT_CHARACTERS = [
+  0x200b, 0x200c, 0x200d, 0x200e, 0x200f,
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+  0x2066, 0x2067, 0x2068, 0x2069
+];
+
+test('send-report: finding 3 an address carrying format characters reaches the reply-to, the subject and the notice without them', async function () {
+  const typed = 'vis\u202eitor\u200b@exa\u2066mple\u2069.c\u200fom\u202c';
+  const r = await run(valid({ email: typed }));
+  assert.strictEqual(r.status, 200, r.text);
+  assert.strictEqual(r.sends.length, 1);
+  const payload = r.sends[0].payload;
+  assert.strictEqual(payload.reply_to, h.VISITOR);
+  assert.ok(payload.subject.indexOf(h.VISITOR) !== -1, 'the address is not in the subject as it reads: ' + JSON.stringify(payload.subject));
+  assert.ok(payload.html.indexOf(h.VISITOR) !== -1, 'the address is not in the notice as it reads');
+  assert.ok(!FORMAT_CHARACTER.test(payload.subject), 'the subject carries a format character: ' + JSON.stringify(payload.subject));
+  assert.ok(!FORMAT_CHARACTER.test(payload.html), 'the notice carries a format character');
+  assert.deepStrictEqual(recipients(r.sends[0]), [h.TEAM]);
+});
+
+test('send-report: finding 3 each format character the reading names is taken out of the address, wherever it stands', async function () {
+  for (const code of NAMED_FORMAT_CHARACTERS) {
+    const c = String.fromCharCode(code);
+    const name = 'U+' + code.toString(16).toUpperCase();
+    for (const typed of [c + h.VISITOR, 'vis' + c + 'itor@example.com', 'visitor@exam' + c + 'ple.com', h.VISITOR + c]) {
+      const r = await run(valid({ email: typed }));
+      assert.strictEqual(r.status, 200, name + ': ' + r.text);
+      assert.strictEqual(r.sends.length, 1, name);
+      assert.strictEqual(r.sends[0].payload.reply_to, h.VISITOR, name + ' is still in the reply-to');
+      assert.ok(!FORMAT_CHARACTER.test(r.sends[0].payload.subject), name + ' is still in the subject');
+    }
+  }
+});
+
+test('send-report: finding 3 a soft hyphen, a byte order mark and a tag character are taken out of the address too', async function () {
+  const typed = 'vis\u00aditor@\ufeffexample.com' + String.fromCodePoint(0xe0041);
+  const r = await run(valid({ email: typed }));
+  assert.strictEqual(r.status, 200, r.text);
+  assert.strictEqual(r.sends[0].payload.reply_to, h.VISITOR);
+});
+
+refused('finding 3 an email that is format characters and nothing else', valid({ email: '\u200b\u202e\u2066' }), /email/);
+refused('finding 3 an email that is not an address once its format characters are gone', valid({ email: 'a\u202e@\u200bb' }), /email/);
+refused('finding 3 an email whose format characters hid a second address', valid({ email: 'a@b.example\u200b,\u202ec@d.example' }), /email/);
+
+test('send-report: finding 3 the bound of 254 characters is counted on the address as it is sent', async function () {
+  const plain = 'a'.repeat(254 - '@example.com'.length) + '@example.com';
+  const ok = await run(valid({ email: '\u200b' + plain + '\u202e' }));
+  assert.strictEqual(ok.status, 200, ok.text);
+  assert.strictEqual(ok.sends[0].payload.reply_to, plain);
+  const over = await run(valid({ email: 'a\u200b' + plain }));
+  assert.strictEqual(over.status, 400);
+  assert.strictEqual(over.sends.length, 0);
+});
+
 refused('R1.3 a missing consent', (function () { const b = valid(); delete b.consent; return b; })(), /consent/);
 refused('R1.3 a consent of false', valid({ consent: false }), /consent/);
 refused('R1.3 a consent written as text ("true")', valid({ consent: 'true' }), /consent/);

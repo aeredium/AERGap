@@ -32,6 +32,14 @@ const ADDRESS = /^[^\s@<>()[\]\\,;:"\u0000-\u001f\u007f-\u009f]+@[^\s@<>()[\]\\,
 // Unicode line separators.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
+// The Unicode format characters (general category Cf): the bidirectional
+// embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069), the
+// zero-width characters and marks (U+200B to U+200F), the soft hyphen, the
+// byte order mark, the tag characters. None of them shows, and some reorder
+// or hide what does, so an address or a subject carrying them can read in a
+// mail client as something it is not. They are taken out of both.
+const FORMAT = /\p{Cf}/gu;
+
 function header(req, name) {
   const v = req && req.headers ? req.headers[name] : undefined;
   return typeof v === 'string' ? v : '';
@@ -172,18 +180,22 @@ function unknownKey(data, allowed) {
   return null;
 }
 
-// The address, trimmed, or null when it is not one address of at most 254
-// characters.
+// The address, without format characters and trimmed, or null when what is
+// left is not one address of at most 254 characters. A format character is
+// taken out rather than refused: none is part of an address a mail system
+// delivers to, and one pasted unseen with an address should not lose the
+// visitor's request.
 function cleanEmail(v) {
   if (typeof v !== 'string') return null;
-  const email = v.trim();
+  const email = v.replace(FORMAT, '').trim();
   if (email.length === 0 || email.length > MAX_EMAIL_CHARS) return null;
   return ADDRESS.test(email) ? email : null;
 }
 
-// A subject line: no control character, at most 150 characters.
+// A subject line: no control character, no format character, at most 150
+// characters.
 function subjectLine(text) {
-  const clean = String(text == null ? '' : text).replace(CONTROL, '');
+  const clean = String(text == null ? '' : text).replace(CONTROL, '').replace(FORMAT, '');
   return Array.from(clean).slice(0, MAX_SUBJECT_CHARS).join('');
 }
 
