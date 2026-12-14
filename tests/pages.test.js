@@ -317,6 +317,48 @@ test('pages: finding 2 nowhere else does the assessment page write the typed add
   assert.ok(outside.indexOf('lead.email') === -1, 'the address is read back outside buildReport');
 });
 
+// ---- security reading, finding 6: what the pages say of what leaves the browser ----
+//
+// The assessment page said, twice, that nothing leaves the browser, and the
+// home page that nothing is sent, while the form posts the address, the
+// answers and the agent type. They now say what is true: the answers stay in
+// the browser until the visitor submits the form.
+
+const UNTRUE_OF_THE_BROWSER = ['Nothing leaves your browser', 'Nothing is sent'];
+
+SITE_TEXT_FILES.forEach(function (file) {
+  test('pages: finding 6 ' + file + ' no longer says that nothing leaves the browser', function () {
+    const text = siteText(file).toLowerCase();
+    UNTRUE_OF_THE_BROWSER.forEach(function (phrase) {
+      assert.ok(text.indexOf(phrase.toLowerCase()) === -1, file + ' still says: ' + phrase);
+    });
+  });
+});
+
+test('pages: finding 6 the sentences as they now read: the answers stay in the browser until the form is submitted', function () {
+  const assessment = template('Containment_Line_dc.html');
+  assert.ok(assessment.indexOf('<p class="lead reveal">Twelve questions, two per layer. Your answers stay in your browser until you submit the form to unlock your report \u2014 every answer is scored locally to draw your containment line.</p>') !== -1, 'the assessment\'s lead');
+  assert.ok(assessment.indexOf('<span class="priv">Your answers stay in your browser until you submit the form.</span> Answers are scored locally') !== -1, 'the assessment\'s footer');
+  assert.ok(template('index.html').indexOf('Find your Agent Containment Index in twelve questions, scored in your browser. Your answers stay there until you submit the form to unlock your report.</p>') !== -1, 'the home page');
+});
+
+test('pages: finding 6 the new sentence is true of the assessment page: it posts in one place, when the form is submitted', function () {
+  const t = template('Containment_Line_dc.html');
+  const inline = h.scriptsOf(t, '[^>]*').join('\n');
+  assert.strictEqual((inline.match(/\bfetch\s*\(/g) || []).length, 1, 'the page\'s own scripts send in more than one place');
+  ['XMLHttpRequest', 'sendBeacon', 'WebSocket', 'EventSource'].forEach(function (way) {
+    assert.ok(inline.indexOf(way) === -1, 'the page\'s own scripts hold another way to send: ' + way);
+  });
+  const script = assessmentScript();
+  const gateBody = script.slice(script.indexOf('initGate() {'), script.indexOf('buildReport(R) {'));
+  const listener = gateBody.indexOf("form.addEventListener('submit', (ev) => {");
+  const send = gateBody.indexOf("fetch('/api/send-report'");
+  assert.ok(listener !== -1, 'the form\'s submit handler is not where this test looks for it');
+  assert.ok(send > listener, 'the page posts outside the form\'s submit handler');
+  // What it posts when the form is submitted is what the sentence is about.
+  assert.ok(gateBody.indexOf("var reportData = { email: email, consent: true, answers: picks, website: trap ? trap.value : '' };") !== -1);
+});
+
 // ---- R5.2: every link resolves from the repository alone ----
 
 function ignoreRules() {
