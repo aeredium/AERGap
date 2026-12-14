@@ -1,16 +1,45 @@
+'use strict';
+
 // AERPOLICE - Vercel serverless function
-// Emails the team a contact-form submission via Resend.
+// Mails the team a contact-form submission. One message, to the team. The
+// visitor's address is the message's reply-to and never a recipient.
+//
+// What the form may carry is held to its form here: name (required, at most
+// 100 characters), email (required, one address of at most 254), company (at
+// most 150), type (one of the five the page offers), message (at most 4,000),
+// and the trap field. Any other key is refused.
+//
+// The door every request passes (method, origin, content type, size, trap,
+// what a caller is told) is api/_lib/gate.js.
+// No limit per sender is built here: the functions keep no state, so the limit is set at the host's firewall by the owner.
 //
 // SETUP (Vercel project -> Settings -> Environment Variables):
-//   RESEND_API_KEY = your Resend API key (required)
-//   REPORT_FROM    = "AERPOLICE <report@aerpolice.com>"  (verified Resend sender; required)
-//   TEAM_EMAIL     = aerpolicereport@aeredium.io   (where contact submissions go; required)
-//   CONTACT_TO     = optional override for where contact submissions go (defaults to TEAM_EMAIL)
+//   RESEND_API_KEY  = the mail service's key (required)
+//   REPORT_FROM     = "AERPOLICE <report@aerpolice.com>"  (a verified sender; required, there is no fallback)
+//   TEAM_EMAIL      = aerpolicereport@aeredium.io   (where contact submissions go; required)
+//   CONTACT_TO      = optional override for where contact submissions go (defaults to TEAM_EMAIL)
+//   ALLOWED_ORIGINS = optional: more origins allowed to post, comma separated (preview addresses)
 
-function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
-  });
+const gate = require('./_lib/gate');
+
+const esc = gate.esc;
+
+// Every key a request may carry. Any other is refused.
+const KEYS = ['name', 'email', 'company', 'type', 'message', 'website'];
+
+// The five the page offers ("I am reaching out as a"). tests/pages.test.js
+// holds this list to the page's.
+const TYPES = ['Design partner', 'Distribution partner', 'Investor', 'Press', 'Other'];
+
+const LIMITS = { name: 100, company: 150, message: 4000 };
+
+// A text field: absent counts as empty. Gives the trimmed text, or null when
+// it is not text or is longer than max characters.
+function text(v, max) {
+  if (v === undefined || v === null) return '';
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return Array.from(t).length > max ? null : t;
 }
 
 function row(label, val) {
@@ -31,43 +60,43 @@ function html(d) {
     + '</td></tr></table></td></tr></table></body></html>';
 }
 
-module.exports = async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
-
-  const key = process.env.RESEND_API_KEY;
-  if (!key) return res.status(500).json({ success: false, error: 'RESEND_API_KEY not set' });
-  const to = process.env.CONTACT_TO || process.env.TEAM_EMAIL;
-  if (!to) return res.status(500).json({ success: false, error: 'TEAM_EMAIL not set' });
-
-  let data = req.body;
-  if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { data = {}; } }
-  data = data || {};
-  const email = String(data.email || '').trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ success: false, error: 'Invalid email' });
+function build(data) {
+  if (gate.unknownKey(data, KEYS) !== null) {
+    return { refusal: 'The request carries a field this form does not take.' };
+  }
+  const name = text(data.name, LIMITS.name);
+  if (name === null || name === '') {
+    return { refusal: 'The name is required and must be at most 100 characters.' };
+  }
+  const email = gate.cleanEmail(data.email);
+  if (email === null) {
+    return { refusal: 'The email is required and must be one address of at most 254 characters.' };
+  }
+  const company = text(data.company, LIMITS.company);
+  if (company === null) {
+    return { refusal: 'The company must be at most 150 characters.' };
+  }
+  const message = text(data.message, LIMITS.message);
+  if (message === null) {
+    return { refusal: 'The message must be at most 4,000 characters.' };
+  }
+  let type = '';
+  if (data.type !== undefined && data.type !== null && data.type !== '') {
+    if (typeof data.type !== 'string' || TYPES.indexOf(data.type) === -1) {
+      return { refusal: 'The type must be one of the five the form offers.' };
+    }
+    type = data.type;
   }
 
-  const from = process.env.REPORT_FROM || 'AERPOLICE <onboarding@resend.dev>';
-  try {
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: from,
-        to: [to],
-        reply_to: email,
-        subject: 'New AERPOLICE contact: ' + (data.company || data.name || email),
-        html: html(data)
-      })
-    });
-    const out = await r.json().catch(function () { return {}; });
-    if (!r.ok) return res.status(502).json({ success: false, error: (out && out.message) ? out.message : 'Resend send failed' });
-    return res.status(200).json({ success: true, id: out.id });
-  } catch (e) {
-    return res.status(502).json({ success: false, error: String(e) });
-  }
-};
+  return {
+    replyTo: email,
+    // Whatever reaches the subject line loses every control character there,
+    // and the line is cut to 150 characters.
+    subject: gate.subjectLine('New AERPOLICE contact: ' + (company || name)),
+    html: html({ name: name, email: email, company: company, type: type, message: message })
+  };
+}
+
+module.exports = gate.door({ name: 'contact', toSetting: 'CONTACT_TO', build: build });
+module.exports.TYPES = TYPES;
+module.exports.LIMITS = LIMITS;

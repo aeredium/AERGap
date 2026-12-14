@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/Containment%20Line.dc.html", "destination": "/Containment_Line_dc.html" },
+    { "source": "/Containment Line.dc.html", "destination": "/Containment_Line_dc.html" }
+  ]
+}
