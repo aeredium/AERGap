@@ -24,6 +24,8 @@ const INSIDE = 'The message could not be sent';
 
 // One address: no space, no control character, none of the characters that
 // separate or wrap addresses in a mail header, one @, a dot in the domain.
+// The assessment page checks what the visitor types with this same pattern,
+// written out in its own script; tests/pages.test.js holds the two to each other.
 const ADDRESS = /^[^\s@<>()[\]\\,;:"\u0000-\u001f\u007f-\u009f]+@[^\s@<>()[\]\\,;:"\u0000-\u001f\u007f-\u009f]+\.[^\s@<>()[\]\\,;:"\u0000-\u001f\u007f-\u009f]+$/;
 
 // Carriage return, line feed, every other control character, and the two
@@ -307,6 +309,7 @@ module.exports = {
   MAX_EMAIL_CHARS: MAX_EMAIL_CHARS,
   MAX_SUBJECT_CHARS: MAX_SUBJECT_CHARS,
   INSIDE: INSIDE,
+  ADDRESS: ADDRESS,
   door: door,
   unknownKey: unknownKey,
   cleanEmail: cleanEmail,

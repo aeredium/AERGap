@@ -408,6 +408,31 @@ test('browser: the assessment with an agent type chosen posts it under agentType
   });
 });
 
+// Security reading, finding 2. The address is typed as a visitor could type it:
+// markup with no space in it, which the page's old check let through and the
+// report then wrote into the page, where it ran.
+test('browser: finding 2 an address that is markup is refused by the assessment page: nothing of it runs, the report stays shut, nothing is posted', { skip: SKIP, timeout: 180000 }, async function () {
+  await withSite(async function (s) {
+    const page = await openPage(s.cdp, s.base + '/Containment_Line_dc.html');
+    await page.until('document.querySelectorAll(".opt").length === 36 && !!document.querySelector("#gateForm")', 'the assessment to render');
+    // Everything else a person does is done, so only the address stands between the form and the report.
+    await page.evaluate('(function () { document.querySelectorAll(\'.opt[data-o="0"]\').forEach(function (o) { o.click(); }); document.querySelector("#revealBtn").click(); return true; })()');
+    await page.until('document.querySelector("#results").classList.contains("show")', 'the result to show');
+    const address = '<img/src=x/onerror=window.__findingTwoRan=1>@a.b';
+    await page.evaluate('(function () { document.querySelector("#gateEmail").value = ' + JSON.stringify(address) + '; document.querySelector("#gateConsent").checked = true; document.querySelector("#gateForm").requestSubmit(); return true; })()');
+    assert.strictEqual(await page.evaluate('document.querySelector("#gateEmail").value'), address, 'the browser did not keep the address as typed, so the test proves nothing');
+    // Time for an image that should not be there to fail to load and run its handler.
+    await sleep(1500);
+    assert.strictEqual((await page.evaluate('document.querySelector("#gateNote").textContent')).trim(), 'Enter a valid work email to generate the report.');
+    assert.strictEqual(await page.evaluate('typeof window.__findingTwoRan'), 'undefined', 'markup typed as an address ran in the page');
+    assert.strictEqual(await page.evaluate('document.querySelectorAll("#reportInner img").length'), 0, 'markup typed as an address is in the report');
+    assert.strictEqual(await page.evaluate('document.querySelector("#report").classList.contains("show")'), false, 'the report opened for an address that is not one');
+    assert.strictEqual(s.posts.length, 0, 'the page posted an address that is not one');
+    assert.strictEqual(s.sends.length, 0);
+    await page.close();
+  });
+});
+
 test('browser: the contact page: it renders, Tab never reaches the trap, the form posts, one message goes to the team', { skip: SKIP, timeout: 180000 }, async function () {
   await withSite(async function (s) {
     const page = await openPage(s.cdp, s.base + '/contact.html');

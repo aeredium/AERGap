@@ -218,6 +218,105 @@ test('pages: the report on the page is unchanged: the page still builds it from 
   assert.ok(script.indexOf("this.$('#reportInner').innerHTML = '<div class=\"rpt-sec\"><span>Full report \u2014 six layers, written up</span><i></i></div>' + cover + howto + layers + closing;") !== -1);
 });
 
+// ---- security reading, finding 2: the visitor's address on the assessment page ----
+//
+// The page's old check let through an address that is markup, and the report
+// then joined it into its markup as it was typed. Two things hold it now: the
+// page checks the address with the server's own pattern, and the report
+// escapes it where it is written. Each is tested alone, because either would
+// be missed if only the other were looked at.
+
+const gate = h.load('_lib/gate.js');
+
+const MARKUP_ADDRESSES = [
+  '<img/src=x/onerror=alert(1)>@a.b',
+  '<svg/onload=alert(1)>@a.b',
+  '"><script>alert(1)</script>@a.b',
+  'a@b.c<img/src=x/onerror=alert(1)>'
+];
+
+function assessmentScript() {
+  const scripts = h.scriptsOf(template('Containment_Line_dc.html'), ' type="text/x-dc"[^>]*');
+  assert.strictEqual(scripts.length, 1, 'expected one page script in the assessment');
+  return scripts[0];
+}
+
+// The pattern the page checks an address with, as text. It is read from the
+// page's script and never run as script.
+function pageAddressPattern() {
+  const lines = assessmentScript().split('\n').filter(function (l) { return l.indexOf('const valid = ') !== -1; });
+  assert.strictEqual(lines.length, 1, 'expected one check of the address in the page script, found ' + lines.length);
+  const line = lines[0].trim();
+  const head = 'const valid = (e) => /';
+  const tail = '/.test(e);';
+  assert.ok(line.indexOf(head) === 0 && line.slice(-tail.length) === tail, 'the page no longer checks the address with one pattern: ' + line);
+  return line.slice(head.length, line.length - tail.length);
+}
+
+test('pages: finding 2 the assessment page checks the address with the server\'s own pattern', function () {
+  assert.strictEqual(pageAddressPattern(), gate.ADDRESS.source);
+});
+
+test('pages: finding 2 an address that is markup does not pass the check the page carries', function () {
+  const pattern = new RegExp(pageAddressPattern());
+  MARKUP_ADDRESSES.forEach(function (address) {
+    assert.strictEqual(pattern.test(address), false, 'the page lets through: ' + address);
+    assert.strictEqual(gate.cleanEmail(address), null, 'the server lets through: ' + address);
+  });
+  [h.VISITOR, 'a.b+c@sub.domain.example', "o'brien@example.ie", 'UPPER@EXAMPLE.COM'].forEach(function (address) {
+    assert.strictEqual(pattern.test(address), true, 'the page refuses a plain address: ' + address);
+  });
+});
+
+test('pages: finding 2 the report writes the visitor\'s address as text: it is escaped where it is joined into the markup', function () {
+  const script = assessmentScript();
+  const start = script.indexOf('buildReport(R) {');
+  const end = script.indexOf('makeDims() {');
+  assert.ok(start !== -1 && end > start, 'buildReport is not where this test looks for it');
+  const body = script.slice(start, end);
+
+  // The address reaches the report under one name, and that name is joined in one place.
+  assert.ok(body.indexOf('const who = (this.lead && this.lead.email) ? this.lead.email : ') !== -1, 'the report no longer takes the address as "who"');
+  assert.strictEqual((body.match(/lead\.email/g) || []).length, 2, 'the report reads the address in a place this test does not know');
+  const uses = body.match(/\bwho\b/g) || [];
+  assert.strictEqual(uses.length, 2, 'expected "who" to be named once and joined once, found ' + uses.length);
+  assert.ok(body.indexOf("<b>' + esc(who) + '</b>") !== -1, 'the address is joined into the report unescaped');
+  assert.ok(!/\+\s*who\s*\+/.test(body), 'the address is joined into the report unescaped');
+
+  // And the escape turns each of the five characters of markup into text, the ampersand first.
+  const defs = body.split('\n').filter(function (l) { return l.indexOf('const esc = ') !== -1; });
+  assert.strictEqual(defs.length, 1, 'expected one escape in buildReport');
+  const def = defs[0];
+  const steps = [
+    ".replace(/&/g, '&amp;')",
+    ".replace(/</g, '&lt;')",
+    ".replace(/>/g, '&gt;')",
+    ".replace(/\"/g, '&quot;')",
+    ".replace(/'/g, '&#39;')"
+  ];
+  let last = -1;
+  steps.forEach(function (step) {
+    const at = def.indexOf(step);
+    assert.ok(at !== -1, 'the escape does not hold: ' + step);
+    assert.ok(at > last, 'the escape\'s steps are out of order at: ' + step);
+    last = at;
+  });
+  assert.ok(def.trim().indexOf('const esc = (s) => String(s)') === 0, 'the escape is not the plain chain this test reads');
+});
+
+test('pages: finding 2 nowhere else does the assessment page write the typed address into markup', function () {
+  const script = assessmentScript();
+  const gateBody = script.slice(script.indexOf('initGate() {'), script.indexOf('buildReport(R) {'));
+  assert.ok(gateBody.length > 0);
+  (gateBody.match(/innerHTML = [^;]*;/g) || []).forEach(function (s) {
+    // With the fixed sentences taken out, what is left of the statement names no address.
+    assert.ok(!/\bemail\b/.test(s.replace(/'[^']*'/g, "''")), 'the form\'s note is written from the address: ' + s);
+  });
+  // The lead is kept under one name; outside buildReport nothing reads its address back.
+  const outside = script.slice(0, script.indexOf('buildReport(R) {')) + script.slice(script.indexOf('makeDims() {'));
+  assert.ok(outside.indexOf('lead.email') === -1, 'the address is read back outside buildReport');
+});
+
 // ---- R5.2: every link resolves from the repository alone ----
 
 function ignoreRules() {
